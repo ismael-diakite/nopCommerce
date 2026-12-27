@@ -57,7 +57,9 @@ jobs:
           ISDIAK_API_KEY: ${{ secrets.ISDIAK_API_KEY }}
         run: |
           echo "$ISDIAK_API_KEY" | docker login registry.isdiak.cloud -u apikey --password-stdin
-          docker push "$IMAGE:$GITHUB_SHA"
+          docker history --format '{{.Size}} {{.CreatedBy}}' "$IMAGE:$GITHUB_SHA" | head -20
+          for attempt in 1 2 3; do docker push -q "$IMAGE:$GITHUB_SHA" && exit 0; echo "attempt $attempt did not finish"; done
+          exit 1
 
       - name: Deploy, then read the store from outside
         env:
