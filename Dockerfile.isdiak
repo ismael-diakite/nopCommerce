@@ -7,6 +7,8 @@ WORKDIR /src/Presentation/Nop.Web
 RUN dotnet publish Nop.Web.csproj -c Release -o /app/published
 WORKDIR /app/published
 RUN mkdir -p logs bin
+# Several layers, so that a change of the store sends little and no single upload is long.
+RUN mkdir -p /app/parts && mv Plugins /app/parts/Plugins && mv wwwroot /app/parts/wwwroot
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS runtime
 RUN apk add --no-cache icu-libs icu-data-full tzdata gcompat tiff curl postgresql-client
@@ -16,6 +18,8 @@ ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
     ASPNETCORE_URLS=http://+:8080 \
     HOME=/tmp
 WORKDIR /app
+COPY --from=build --chown=1000:1000 /app/parts/Plugins ./Plugins
+COPY --from=build --chown=1000:1000 /app/parts/wwwroot ./wwwroot
 COPY --from=build --chown=1000:1000 /app/published .
 COPY --chown=1000:1000 start-isdiak.sh /app/start-isdiak.sh
 RUN chown 1000:1000 /app && chmod 755 /app/start-isdiak.sh
