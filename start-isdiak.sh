@@ -15,7 +15,7 @@ field() { psql "$DATABASE_URL" -Atc "$1"; }
 until psql "$DATABASE_URL" -Atc "select 1" >/dev/null 2>&1; do echo "waiting for the database"; sleep 3; done
 
 # postgresql://user:password@host:port/name?options, with percent-encoded parts
-decode() { printf '%b' "$(printf '%s' "$1" | sed 's/+/ /g; s/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"; }
+decode() { printf '%b' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\0\1/g' | awk 'BEGIN { hex = "0123456789abcdef" } { while (match($0, /\\0[0-9A-Fa-f][0-9A-Fa-f]/)) { code = (index(hex, tolower(substr($0, RSTART + 2, 1))) - 1) * 16 + index(hex, tolower(substr($0, RSTART + 3, 1))) - 1; $0 = substr($0, 1, RSTART - 1) sprintf("\001%03o", code) substr($0, RSTART + 4) } gsub(/\001/, "\\0"); print }')"; }
 rest=${DATABASE_URL#*://}; login=${rest%%@*}; place=${rest#*@}; place=${place%%\?*}
 address=${place%%/*}; name=${place#*/}; host=${address%%:*}; port=${address##*:}; [ "$port" = "$address" ] && port=5432
 connection="Host=$host;Port=$port;Database=$(decode "$name");Username=$(decode "${login%%:*}");Password=$(decode "${login#*:}")"
@@ -54,16 +54,20 @@ export InstallationConfig__InstallRegionalResources=false
 dotnet Nop.Web.dll &
 app=$!
 trap 'kill -TERM $app; wait $app' TERM INT
-until curl -fsS -o /dev/null http://127.0.0.1:8080/install; do kill -0 $app || exit 1; sleep 2; done
+work=$(mktemp -d)
+until curl -fsS -c "$work/cookies" -o "$work/form.html" http://127.0.0.1:8080/install; do kill -0 $app || exit 1; sleep 2; done
+token=$(sed -n 's/.*name="__RequestVerificationToken"[^>]*value="\([^"]*\)".*/\1/p' "$work/form.html" | head -n 1)
 password=${NOP_ADMIN_PASSWORD:-$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')}
-curl -sS -o /tmp/install.html --max-time 900 http://127.0.0.1:8080/install \
+curl -sS -b "$work/cookies" -o "$work/answer.html" --max-time 900 http://127.0.0.1:8080/install \
+  --data-urlencode "__RequestVerificationToken=$token" \
   --data-urlencode "AdminEmail=${NOP_ADMIN_EMAIL:-admin@example.com}" \
   --data-urlencode "AdminPassword=$password" --data-urlencode "ConfirmPassword=$password" \
   --data-urlencode "DataProvider=PostgreSQL" --data-urlencode "ConnectionStringRaw=true" \
   --data-urlencode "ConnectionString=$connection" --data-urlencode "CreateDatabaseIfNotExists=false" \
   --data-urlencode "InstallSampleData=${NOP_SAMPLE_DATA:-true}" --data-urlencode "SubscribeNewsletters=false" \
   --data-urlencode "Country=en-US" || true
-rm -f /tmp/install.html
+grep -A3 "validation-summary" "$work/answer.html" || true
+rm -rf "$work"
 kill -TERM $app 2>/dev/null || true
 wait $app || true
 trap - TERM INT

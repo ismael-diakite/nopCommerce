@@ -17,6 +17,8 @@ WORKDIR /app
 COPY --from=build --chown=1000:1000 /app/published .
 COPY --chown=1000:1000 start-isdiak.sh /app/start-isdiak.sh
 RUN chown 1000:1000 /app && chmod 755 /app/start-isdiak.sh
+ARG COMMIT=local
+RUN echo "$COMMIT" > wwwroot/commit.txt
 USER 1000:1000
 EXPOSE 8080
 ENTRYPOINT ["/app/start-isdiak.sh"]
