@@ -1,0 +1,22 @@
+# nopCommerce for IsDiak Cloud: the official build, then a runtime that is not root and listens on 8080.
+FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine AS build
+WORKDIR /src
+COPY ./src ./
+RUN dotnet build NopCommerce.sln --no-incremental -c Release
+WORKDIR /src/Presentation/Nop.Web
+RUN dotnet publish Nop.Web.csproj -c Release -o /app/published
+WORKDIR /app/published
+RUN mkdir -p logs bin
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS runtime
+RUN apk add --no-cache icu-libs icu-data-full tzdata gcompat tiff curl postgresql-client
+RUN apk add --no-cache libgdiplus --repository https://dl-cdn.alpinelinux.org/alpine/edge/community/
+ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
+    ASPNETCORE_URLS=http://+:8080
+WORKDIR /app
+COPY --from=build --chown=1000:1000 /app/published .
+COPY --chown=1000:1000 start-isdiak.sh /app/start-isdiak.sh
+RUN chown 1000:1000 /app && chmod 755 /app/start-isdiak.sh
+USER 1000:1000
+EXPOSE 8080
+ENTRYPOINT ["/app/start-isdiak.sh"]
