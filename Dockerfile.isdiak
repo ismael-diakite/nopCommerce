@@ -11,8 +11,10 @@ RUN mkdir -p logs bin
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS runtime
 RUN apk add --no-cache icu-libs icu-data-full tzdata gcompat tiff curl postgresql-client
 RUN apk add --no-cache libgdiplus --repository https://dl-cdn.alpinelinux.org/alpine/edge/community/
+# .NET 10 keeps its named locks under HOME: the user 1000 needs one that it can write.
 ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
-    ASPNETCORE_URLS=http://+:8080
+    ASPNETCORE_URLS=http://+:8080 \
+    HOME=/tmp
 WORKDIR /app
 COPY --from=build --chown=1000:1000 /app/published .
 COPY --chown=1000:1000 start-isdiak.sh /app/start-isdiak.sh
