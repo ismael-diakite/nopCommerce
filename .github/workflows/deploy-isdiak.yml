@@ -19,12 +19,17 @@ jobs:
       ISDIAK_ORG: isdiak-cloud-csp
       ISDIAK_PROJECT: proofs
       ISDIAK_GROUP: proof-sites
-      ISDIAK_SITE: nopcommerce-github
+      SITE: nopcommerce-github
+      REPOSITORY: nopcommerce
+      DATABASE: postgresql
+      CPU: 1000
+      RAM: 2000
+      COMMIT_PATH: /commit.txt
     steps:
       - uses: actions/checkout@v4
 
       - name: Build the image
-        run: docker build --platform linux/amd64 -f Dockerfile.isdiak -t "$IMAGE:$GITHUB_SHA" .
+        run: docker build --platform linux/amd64 -f Dockerfile.isdiak --build-arg COMMIT="$GITHUB_SHA" -t "$IMAGE:$GITHUB_SHA" .
 
       - name: Try it, as the site will run it
         run: |
@@ -34,12 +39,14 @@ jobs:
             -e DATABASE_URL='postgresql://shop:p%25w%2Fd%2B1@db:5432/shop' "$IMAGE:$GITHUB_SHA"; }
           answers() {
             for i in $(seq 1 120); do
-              if curl -fsSL http://localhost:8080/ | grep -q "Powered by"; then echo "the store answers after about $((i * 5)) s"; return 0; fi
+              if curl -fsSL http://localhost:8080/ 2>/dev/null | grep -q "Powered by"; then echo "the store answers after about $((i * 5)) s"; return 0; fi
+              [ "$(docker inspect -f '{{.State.Running}}' shop)" = true ] || break
               sleep 5
             done
             docker logs --tail 80 shop; return 1
           }
           start; answers
+          curl -fsS http://localhost:8080/commit.txt | grep "$GITHUB_SHA"
           sleep 45
           docker rm -f shop; start; answers
           docker logs shop | grep "store found in the database"
@@ -52,7 +59,11 @@ jobs:
           echo "$ISDIAK_API_KEY" | docker login registry.isdiak.cloud -u apikey --password-stdin
           docker push "$IMAGE:$GITHUB_SHA"
 
-      - name: Change the image of the site
+      - name: Deploy, then read the store from outside
         env:
           ISDIAK_API_KEY: ${{ secrets.ISDIAK_API_KEY }}
-        run: IMAGE_TAG="$GITHUB_SHA" node deploy-isdiak.mjs
+        run: |
+          IMAGE_TAG="$GITHUB_SHA" node deploy-isdiak.mjs | tee deployed.txt
+          store=$(grep -o 'https://[^ ]*' deployed.txt | tail -n 1)
+          curl -fsS --retry 10 --retry-all-errors "$store/" | grep "Powered by"
+          curl -fsS -o /dev/null -w "home: %{http_code} in %{time_total} s\n" "$store/"
