@@ -1,0 +1,58 @@
+name: Deploy to IsDiak Cloud
+on:
+  push:
+    branches: [isdiak]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: isdiak-deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      IMAGE: registry.isdiak.cloud/019f1ae8-9f6e-75f9-b118-90a3947ff440/nopcommerce
+      ISDIAK_ORG: isdiak-cloud-csp
+      ISDIAK_PROJECT: proofs
+      ISDIAK_GROUP: proof-sites
+      ISDIAK_SITE: nopcommerce-github
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build --platform linux/amd64 -f Dockerfile.isdiak -t "$IMAGE:$GITHUB_SHA" .
+
+      - name: Try it, as the site will run it
+        run: |
+          docker network create try
+          docker run -d --name db --network try -e POSTGRES_USER=shop -e POSTGRES_PASSWORD='p%w/d+1' -e POSTGRES_DB=shop postgres:17-alpine
+          start() { docker run -d --name shop --network try -p 8080:8080 --memory 1g --cap-drop ALL --security-opt no-new-privileges \
+            -e DATABASE_URL='postgresql://shop:p%25w%2Fd%2B1@db:5432/shop' "$IMAGE:$GITHUB_SHA"; }
+          answers() {
+            for i in $(seq 1 120); do
+              if curl -fsSL http://localhost:8080/ | grep -q "Powered by"; then echo "the store answers after about $((i * 5)) s"; return 0; fi
+              sleep 5
+            done
+            docker logs --tail 80 shop; return 1
+          }
+          start; answers
+          sleep 45
+          docker rm -f shop; start; answers
+          docker logs shop | grep "store found in the database"
+          docker stats --no-stream shop; docker images "$IMAGE"
+
+      - name: Push the image
+        env:
+          ISDIAK_API_KEY: ${{ secrets.ISDIAK_API_KEY }}
+        run: |
+          echo "$ISDIAK_API_KEY" | docker login registry.isdiak.cloud -u apikey --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA"
+
+      - name: Change the image of the site
+        env:
+          ISDIAK_API_KEY: ${{ secrets.ISDIAK_API_KEY }}
+        run: IMAGE_TAG="$GITHUB_SHA" node deploy-isdiak.mjs
