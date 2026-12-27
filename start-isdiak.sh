@@ -50,6 +50,8 @@ if installed; then
 fi
 
 echo "empty database: installing the store"
+# The installer only adds these to a database that it creates itself.
+psql "$DATABASE_URL" -qAtc "create extension if not exists citext" -c "create extension if not exists pgcrypto"
 export InstallationConfig__InstallRegionalResources=false
 dotnet Nop.Web.dll &
 app=$!
